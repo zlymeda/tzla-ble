@@ -97,6 +97,11 @@ func NewConnectionFromBeacon(ctx context.Context, vin string, beacon *Beacon, ad
 		if isStaleDeviceError(err) {
 			return nil, err
 		}
+		if isAdapterAbortError(err) {
+			slog.Warn("BLE connection aborted by local adapter; returning immediately for caller to handle restart/backoff",
+				slog.Any("error", err))
+			return nil, err
+		}
 		if err := ctx.Err(); err != nil {
 			if lastError != nil {
 				return nil, lastError
@@ -113,6 +118,15 @@ func NewConnectionFromBeacon(ctx context.Context, vin string, beacon *Beacon, ad
 // beacon address will keep failing; the caller must rescan.
 func isStaleDeviceError(err error) bool {
 	return strings.Contains(err.Error(), "doesn't exist")
+}
+
+// isAdapterAbortError returns true when BlueZ aborts the connection locally.
+// This indicates the local adapter is in a bad state (e.g. stale D-Bus device
+// object, busy adapter, or a previous connection that wasn't cleaned up).
+// Retrying in a tight loop makes this worse — the caller's fail-count and
+// Bluetooth-restart logic should handle recovery instead.
+func isAdapterAbortError(err error) bool {
+	return strings.Contains(err.Error(), "le-connection-abort-by-local")
 }
 
 func resolvedInboxSize() int {
