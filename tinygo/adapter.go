@@ -73,6 +73,7 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 			stopScan()
 		}
 	})
+	stopScan()
 
 	select {
 	case r := <-resultCh:
@@ -133,6 +134,7 @@ func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 		}
 		mu.Unlock()
 	})
+	stopScan()
 
 	mu.Lock()
 	defer mu.Unlock()
