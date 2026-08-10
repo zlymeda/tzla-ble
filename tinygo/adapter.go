@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/teslamotors/vehicle-command/pkg/protocol"
@@ -61,7 +62,9 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 	}()
 
 	resultCh := make(chan *ble.Beacon, 1)
+	adCount := 0
 	err := s.device.Scan(func(_ *bluetooth.Adapter, a bluetooth.ScanResult) {
+		adCount++
 		if a.LocalName() == name {
 			select {
 			case resultCh <- advertisementToBeacon(a):
@@ -71,16 +74,75 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 		}
 	})
 
-	if err != nil {
-		return nil, err
-	}
-
 	select {
 	case r := <-resultCh:
 		return r, nil
 	default:
-		return nil, scanCtx.Err()
 	}
+
+	if err != nil {
+		if adCount == 0 {
+			return nil, fmt.Errorf("%w: %v", ble.ErrNoBleActivity, err)
+		}
+		return nil, err
+	}
+
+	if adCount == 0 {
+		return nil, fmt.Errorf("%w: %v", ble.ErrNoBleActivity, scanCtx.Err())
+	}
+	return nil, scanCtx.Err()
+}
+
+// ScanAll scans for all BLE advertisements until ctx expires and returns the
+// unique devices seen (by address, strongest RSSI kept). It reports
+// ErrNoBleActivity when no advertisement was received at all — a sign the
+// adapter is powered off or broken rather than the environment being empty.
+func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+
+	stopScan := func() {
+		err := s.device.StopScan()
+		if err != nil {
+			if strings.Contains(err.Error(), "no scan in progress") {
+				return
+			}
+			if strings.Contains(err.Error(), "not calling Scan function") {
+				return
+			}
+			slog.Warn("ble: failed to stop scan", slog.Any("error", err))
+		}
+	}
+
+	scanCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go func() {
+		<-scanCtx.Done()
+		stopScan()
+	}()
+
+	seen := make(map[string]*ble.Beacon)
+	var mu sync.Mutex
+	err := s.device.Scan(func(_ *bluetooth.Adapter, a bluetooth.ScanResult) {
+		b := advertisementToBeacon(a)
+		mu.Lock()
+		if existing, ok := seen[b.Address]; !ok || b.RSSI > existing.RSSI {
+			seen[b.Address] = b
+		}
+		mu.Unlock()
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) > 0 {
+		return ble.SortedBeacons(seen), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ble.ErrNoBleActivity, err)
+	}
+	return nil, ble.ErrNoBleActivity
 }
 
 func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, error) {

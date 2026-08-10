@@ -14,6 +14,7 @@ type Beacon struct {
 
 type Adapter interface {
 	ScanBeacon(ctx context.Context, name string) (*Beacon, error)
+	ScanAll(ctx context.Context) ([]*Beacon, error)
 	Connect(ctx context.Context, beacon *Beacon) (Device, error)
 	Close() error
 }

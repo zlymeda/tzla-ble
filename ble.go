@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 var (
 	ErrMaxConnectionsExceeded = protocol.NewError("the vehicle is already connected to the maximum number of BLE devices", false, false)
+	ErrNoBleActivity          = fmt.Errorf("no BLE advertisements received: adapter may be disconnected or powered off")
 
 	inboxDebug = os.Getenv("BLE_INBOX_DEBUG") != ""
 )
@@ -333,4 +335,18 @@ func (c *Connection) flush() bool {
 		}
 	}
 	return false
+}
+
+func SortedBeacons(seen map[string]*Beacon) []*Beacon {
+	result := make([]*Beacon, 0, len(seen))
+	for _, b := range seen {
+		result = append(result, b)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].RSSI != result[j].RSSI {
+			return result[i].RSSI > result[j].RSSI
+		}
+		return result[i].Address < result[j].Address
+	})
+	return result
 }

@@ -33,8 +33,10 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 	defer cancel()
 
 	var result *ble.Beacon
+	adCount := 0
 
 	fn := func(a goble.Advertisement) {
+		adCount++
 		if name != a.LocalName() {
 			return
 		}
@@ -44,11 +46,45 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 	}
 
 	err := s.device.Scan(scanCtx, false, fn)
-	if err != nil && result == nil {
+	if result != nil {
+		return result, nil
+	}
+	if err != nil {
+		if adCount == 0 {
+			return nil, fmt.Errorf("%w: %v", ble.ErrNoBleActivity, err)
+		}
 		return nil, err
 	}
+	if adCount == 0 {
+		return nil, fmt.Errorf("%w: %v", ble.ErrNoBleActivity, scanCtx.Err())
+	}
+	return nil, scanCtx.Err()
+}
 
-	return result, nil
+// ScanAll scans for all BLE advertisements until ctx expires and returns the
+// unique devices seen (by address, strongest RSSI kept). It reports
+// ErrNoBleActivity when no advertisement was received at all — a sign the
+// adapter is powered off or broken rather than the environment being empty.
+func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
+	scanCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	seen := make(map[string]*ble.Beacon)
+	fn := func(a goble.Advertisement) {
+		b := advertisementToBeacon(a)
+		if existing, ok := seen[b.Address]; !ok || b.RSSI > existing.RSSI {
+			seen[b.Address] = b
+		}
+	}
+
+	err := s.device.Scan(scanCtx, true, fn)
+	if len(seen) > 0 {
+		return ble.SortedBeacons(seen), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ble.ErrNoBleActivity, err)
+	}
+	return nil, ble.ErrNoBleActivity
 }
 
 func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, error) {
