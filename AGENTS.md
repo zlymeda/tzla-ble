@@ -29,6 +29,13 @@ Wraps the Tesla [vehicle-command](https://github.com/teslamotors/vehicle-command
 ### Inbox debug metric
 Set `BLE_INBOX_DEBUG=1` to enable debug logging of the inbox high-water mark. Logs a `DEBUG` line each time the inbox reaches a new peak depth, with `hwm` (current peak) and `cap` (configured size).
 
+### Scan lifecycle (tinygo backend)
+
+- `ScanBeacon` / `ScanAll` call `stopScan()` **synchronously after `Scan` returns**, in addition to the async stop on `scanCtx.Done()`. Retrying the stop at that point prevents the tinygo adapter from staying stuck in an active scan: a single failed async stop wedges the radio and every subsequent `Scan` fails with `Operation already in progress` (observed on fastmeda, Intel AX211 — the wedge is invisible to hciconfig/HCI probes, hence the in-app debounce). The extra call is a no-op (`no scan in progress`) when the async stop already succeeded.
+- **Error contract**: never return `(nil, nil)` from a scan. `ScanBeacon` returns `fmt.Errorf("%w: ...", ble.ErrNoBleActivity)` when zero ads were seen, or the scan context error; `ScanAll` wraps the raw scan error with `%w ErrNoBleActivity` when nothing was seen. `errors.Is` must work through the chain — `ble-commander` relies on it.
+- `ScanAll` dedups by address (strongest RSSI wins) and returns `ble.SortedBeacons(seen)`.
+- `VehicleLocalName(vin)` (`ble.go`) is the Tesla LocalName matcher (`S%02xC` prefix); the presence oracle in `ble-commander` uses it to check whether any peer scan record contains the car.
+
 ## Env vars
 
 | Variable | Default | Description |
