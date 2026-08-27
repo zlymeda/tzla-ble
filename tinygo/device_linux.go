@@ -44,8 +44,6 @@ func parseAddress(address string) (bluetooth.Address, error) {
 	}
 
 	return bluetooth.Address{
-		MACAddress: bluetooth.MACAddress{
-			MAC: mac,
-		},
+		MAC: mac,
 	}, nil
 }

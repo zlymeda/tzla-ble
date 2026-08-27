@@ -1,6 +1,6 @@
 module github.com/zlymeda/tzla-ble
 
-go 1.26.5
+go 1.27
 
 require (
 	github.com/teslamotors/vehicle-command v0.4.1
