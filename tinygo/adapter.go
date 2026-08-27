@@ -2,6 +2,7 @@ package tinygo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -138,6 +139,9 @@ func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 
 	mu.Lock()
 	defer mu.Unlock()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, ctx.Err()
+	}
 	if len(seen) > 0 {
 		return ble.SortedBeacons(seen), nil
 	}
@@ -148,6 +152,9 @@ func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 }
 
 func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, error) {
+	if beacon == nil {
+		return nil, errors.New("ble: beacon is nil")
+	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -186,6 +193,10 @@ func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, 
 		if res.err != nil {
 			return nil, res.err
 		}
+		if err := ctx.Err(); err != nil {
+			_ = res.client.Disconnect()
+			return nil, err
+		}
 		return &device{client: &res.client}, nil
 
 	case <-ctx.Done():
@@ -194,7 +205,8 @@ func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, 
 			if res.err != nil {
 				return nil, res.err
 			}
-			return &device{client: &res.client}, nil
+			_ = res.client.Disconnect()
+			return nil, ctx.Err()
 
 		case <-time.After(connectGracePeriod):
 			slog.Warn("ble adapter stuck: Connect did not return after context cancellation",

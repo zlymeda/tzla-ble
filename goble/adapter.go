@@ -2,6 +2,7 @@ package goble
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -78,6 +79,9 @@ func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 	}
 
 	err := s.device.Scan(scanCtx, true, fn)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, ctx.Err()
+	}
 	if len(seen) > 0 {
 		return ble.SortedBeacons(seen), nil
 	}
@@ -88,6 +92,9 @@ func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 }
 
 func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, error) {
+	if beacon == nil {
+		return nil, errors.New("ble: beacon is nil")
+	}
 	type dialResult struct {
 		client goble.Client
 		err    error
@@ -114,6 +121,10 @@ func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, 
 		if res.err != nil {
 			return nil, res.err
 		}
+		if err := ctx.Err(); err != nil {
+			_ = res.client.CancelConnection()
+			return nil, err
+		}
 		return &device{client: res.client}, nil
 
 	case <-ctx.Done():
@@ -123,7 +134,8 @@ func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, 
 			if res.err != nil {
 				return nil, res.err
 			}
-			return &device{client: res.client}, nil
+			_ = res.client.CancelConnection()
+			return nil, ctx.Err()
 
 		case <-time.After(5 * time.Second):
 			slog.Warn("ble adapter stuck: Dial did not return after context cancellation",

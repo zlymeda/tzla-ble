@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -81,6 +82,9 @@ func NewConnection(ctx context.Context, vin string, adapter Adapter) (*Connectio
 func NewConnectionFromBeacon(ctx context.Context, vin string, beacon *Beacon, adapter Adapter) (*Connection, error) {
 	var lastError error
 
+	if beacon == nil {
+		return nil, errors.New("ble: beacon is nil")
+	}
 	if beacon.LocalName != VehicleLocalName(vin) {
 		return nil, fmt.Errorf("ble: beacon with unexpected local name: '%s'", beacon.LocalName)
 	}
@@ -150,6 +154,9 @@ func tryToConnect(ctx context.Context, vin string, beacon *Beacon, adapter Adapt
 			_ = device.Close()
 		}
 	}()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	service, err := device.Service(ctx, vehicleServiceUUID)
 	if err != nil {
@@ -161,12 +168,11 @@ func tryToConnect(ctx context.Context, vin string, beacon *Beacon, adapter Adapt
 		return nil, err
 	}
 
-	txMtu, err := writer.MTU(maxBLEMTUSize)
-	if err != nil {
-		txMtu = defaultMTU - 3 // Fallback to default MTU size
-	} else {
-		txMtu = min(txMtu, maxBLEMessageSize) - 3 // 3 bytes for header
+	txMTU, err := writer.MTU(maxBLEMTUSize)
+	if err != nil || txMTU < defaultMTU {
+		txMTU = defaultMTU
 	}
+	txMTU = min(txMTU, maxBLEMessageSize) - 3 // 3 bytes for header
 
 	conn := &Connection{
 		vin:    vin,
@@ -174,7 +180,7 @@ func tryToConnect(ctx context.Context, vin string, beacon *Beacon, adapter Adapt
 		device: device,
 		writer: writer,
 
-		blockLength: txMtu,
+		blockLength: txMTU,
 	}
 
 	cancelRx, err := service.Rx(fromVehicleUUID, conn.rx)
@@ -182,6 +188,10 @@ func tryToConnect(ctx context.Context, vin string, beacon *Beacon, adapter Adapt
 		return nil, err
 	}
 	conn.cancelRx = cancelRx
+	if err := ctx.Err(); err != nil {
+		conn.Close()
+		return nil, err
+	}
 
 	return conn, nil
 }
