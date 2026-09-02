@@ -36,6 +36,18 @@ type adapter struct {
 	device *bluetooth.Adapter
 }
 
+// Reset rebuilds the underlying Bluetooth adapter state in-process. The
+// tinygo adapter requires Enable after Reset before it can be used again.
+func (s *adapter) Reset() error {
+	if err := s.device.Reset(); err != nil {
+		return fmt.Errorf("ble: failed to reset device: %w", err)
+	}
+	if err := s.device.Enable(); err != nil {
+		return fmt.Errorf("ble: failed to enable device after reset: %w", err)
+	}
+	return nil
+}
+
 func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

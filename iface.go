@@ -19,6 +19,12 @@ type Adapter interface {
 	Close() error
 }
 
+// AdapterResetter is implemented by adapters that can recover their
+// underlying Bluetooth state without restarting the Bluetooth service.
+type AdapterResetter interface {
+	Reset() error
+}
+
 type Device interface {
 	Service(ctx context.Context, uuid string) (Service, error)
 	Close() error
