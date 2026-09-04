@@ -3,6 +3,7 @@ module github.com/zlymeda/tzla-ble
 go 1.27
 
 require (
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/teslamotors/vehicle-command v0.4.1
 	github.com/zlymeda/go-ble v0.1.0
 	tinygo.org/x/bluetooth v0.16.0
@@ -11,7 +12,6 @@ require (
 require (
 	github.com/cronokirby/saferith v0.33.0 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

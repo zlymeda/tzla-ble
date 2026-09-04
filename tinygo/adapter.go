@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/teslamotors/vehicle-command/pkg/protocol"
 	"github.com/zlymeda/tzla-ble"
 	"tinygo.org/x/bluetooth"
@@ -27,18 +28,33 @@ func NewAdapter(id string) (ble.Adapter, error) {
 		return nil, fmt.Errorf("ble: failed to enable device: %s", err)
 	}
 
+	if id == "" {
+		id = "hci0"
+	}
 	return &adapter{
 		device: device,
+		id:     id,
 	}, nil
 }
 
 type adapter struct {
 	device *bluetooth.Adapter
+	id     string
 }
 
 // Reset rebuilds the underlying Bluetooth adapter state in-process. The
 // tinygo adapter requires Enable after Reset before it can be used again.
+//
+// A previous scan can leave BlueZ holding a discovery session that tinygo's
+// StopScan can no longer reach once its scan state was cleared; until it is
+// stopped directly, every StartDiscovery fails with "Operation already in
+// progress".
 func (s *adapter) Reset() error {
+	_ = s.device.StopScan()
+	if err := s.stopBluezDiscovery(); err != nil {
+		slog.Warn("ble: failed to stop stuck bluez discovery", slog.Any("err", err))
+	}
+
 	if err := s.device.Reset(); err != nil {
 		return fmt.Errorf("ble: failed to reset device: %w", err)
 	}
@@ -46,6 +62,27 @@ func (s *adapter) Reset() error {
 		return fmt.Errorf("ble: failed to enable device after reset: %w", err)
 	}
 	return nil
+}
+
+func (s *adapter) stopBluezDiscovery() error {
+	bus, err := dbus.SystemBus()
+	if err != nil {
+		return fmt.Errorf("ble: system bus unavailable: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	return bus.Object("org.bluez", dbus.ObjectPath("/org/bluez/"+s.id)).
+		CallWithContext(ctx, "org.bluez.Adapter1.StopDiscovery", 0).Err
+}
+
+func isInProgressErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "in progress") || strings.Contains(msg, "inprogress")
 }
 
 func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, error) {
@@ -76,16 +113,25 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 
 	resultCh := make(chan *ble.Beacon, 1)
 	adCount := 0
-	err := s.device.Scan(func(_ *bluetooth.Adapter, a bluetooth.ScanResult) {
-		adCount++
-		if a.LocalName() == name {
-			select {
-			case resultCh <- advertisementToBeacon(a):
-			default:
+	scan := func() error {
+		return s.device.Scan(func(_ *bluetooth.Adapter, a bluetooth.ScanResult) {
+			adCount++
+			if a.LocalName() == name {
+				select {
+				case resultCh <- advertisementToBeacon(a):
+				default:
+				}
+				stopScan()
 			}
-			stopScan()
+		})
+	}
+	err := scan()
+	if isInProgressErr(err) {
+		if derr := s.stopBluezDiscovery(); derr != nil {
+			slog.Warn("ble: failed to clear stuck bluez discovery", slog.Any("err", derr))
 		}
-	})
+		err = scan()
+	}
 	stopScan()
 
 	select {
@@ -139,14 +185,23 @@ func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 
 	seen := make(map[string]*ble.Beacon)
 	var mu sync.Mutex
-	err := s.device.Scan(func(_ *bluetooth.Adapter, a bluetooth.ScanResult) {
-		b := advertisementToBeacon(a)
-		mu.Lock()
-		if existing, ok := seen[b.Address]; !ok || b.RSSI > existing.RSSI {
-			seen[b.Address] = b
+	scan := func() error {
+		return s.device.Scan(func(_ *bluetooth.Adapter, a bluetooth.ScanResult) {
+			b := advertisementToBeacon(a)
+			mu.Lock()
+			if existing, ok := seen[b.Address]; !ok || b.RSSI > existing.RSSI {
+				seen[b.Address] = b
+			}
+			mu.Unlock()
+		})
+	}
+	err := scan()
+	if isInProgressErr(err) {
+		if derr := s.stopBluezDiscovery(); derr != nil {
+			slog.Warn("ble: failed to clear stuck bluez discovery", slog.Any("err", derr))
 		}
-		mu.Unlock()
-	})
+		err = scan()
+	}
 	stopScan()
 
 	mu.Lock()
