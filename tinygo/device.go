@@ -18,7 +18,7 @@ type device struct {
 func (c *device) Service(_ context.Context, uuid string) (ble.Service, error) {
 	services, err := c.client.DiscoverServices([]bluetooth.UUID{mustParseUUID(uuid)})
 	if err != nil {
-		return nil, fmt.Errorf("ble: failed to enumerate device services: %s", err)
+		return nil, fmt.Errorf("ble: failed to enumerate device services: %w", err)
 	}
 	if len(services) != 1 {
 		return nil, fmt.Errorf("ble: failed to discover service")

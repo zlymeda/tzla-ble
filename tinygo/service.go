@@ -19,7 +19,7 @@ func (s *service) Rx(uuid string, callback func(buf []byte)) (func() error, erro
 	}
 
 	if err := characteristic.EnableNotifications(callback); err != nil {
-		return nil, fmt.Errorf("ble: failed to subscribe to RX: %s", err)
+		return nil, fmt.Errorf("ble: failed to subscribe to RX: %w", err)
 	}
 
 	return func() error {
@@ -42,7 +42,7 @@ func (s *service) Tx(uuid string) (ble.Writer, error) {
 func (s *service) discover(uuid string) (bluetooth.DeviceCharacteristic, error) {
 	characteristics, err := s.service.DiscoverCharacteristics([]bluetooth.UUID{mustParseUUID(uuid)})
 	if err != nil {
-		return bluetooth.DeviceCharacteristic{}, fmt.Errorf("ble: failed to discover service characteristics: %s", err)
+		return bluetooth.DeviceCharacteristic{}, fmt.Errorf("ble: failed to discover service characteristics: %w", err)
 	}
 
 	if len(characteristics) == 0 {
