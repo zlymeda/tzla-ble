@@ -34,18 +34,28 @@ type adapter struct {
 
 // Reset reopens the HCI device. A USB reset renumbers the adapter and leaves
 // the old socket answering every scan with "broken pipe"; only a new device,
-// resolved again when id is "auto", recovers it.
+// resolved again when id is "auto", recovers it. A failed reopen (bluetoothd
+// can power the adapter up between go-ble's down and bind) leaves it closed for
+// the next call to retry.
 func (s *adapter) Reset() error {
 	if s.device != nil {
 		_ = s.device.Stop()
 		s.device = nil
 	}
+	_, err := s.open()
+	return err
+}
+
+func (s *adapter) open() (goble.Device, error) {
+	if s.device != nil {
+		return s.device, nil
+	}
 	device, err := newAdapter(s.id)
 	if err != nil {
-		return fmt.Errorf("ble: failed to reopen adapter: %w", err)
+		return nil, fmt.Errorf("ble: failed to reopen adapter: %w", err)
 	}
 	s.device = device
-	return nil
+	return device, nil
 }
 
 func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, error) {
@@ -73,7 +83,11 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 		cancel()
 	}
 
-	err := s.device.Scan(scanCtx, false, fn)
+	device, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	err = device.Scan(scanCtx, false, fn)
 	mu.Lock()
 	defer mu.Unlock()
 	done = true
@@ -112,7 +126,11 @@ func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 		mergeBeacon(seen, advertisementToBeacon(a))
 	}
 
-	err := s.device.Scan(scanCtx, true, fn)
+	device, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	err = device.Scan(scanCtx, true, fn)
 	mu.Lock()
 	defer mu.Unlock()
 	done = true
@@ -132,6 +150,10 @@ func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, 
 	if beacon == nil {
 		return nil, errors.New("ble: beacon is nil")
 	}
+	dev, err := s.open()
+	if err != nil {
+		return nil, err
+	}
 	type dialResult struct {
 		client goble.Client
 		err    error
@@ -139,7 +161,7 @@ func (s *adapter) Connect(ctx context.Context, beacon *ble.Beacon) (ble.Device, 
 
 	ch := make(chan dialResult, 1)
 	go func() {
-		client, err := s.device.Dial(ctx, goble.NewAddr(beacon.Address))
+		client, err := dev.Dial(ctx, goble.NewAddr(beacon.Address))
 		select {
 		case ch <- dialResult{client, err}:
 		default:
