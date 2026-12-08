@@ -16,7 +16,7 @@ func AdapterErrorHelpMessage(err error) string {
 }
 
 func newAdapter(id string) (ble.Device, error) {
-	if id != "" {
+	if id != "" && id != "auto" {
 		slog.Warn("Darwin does not support specifying a Bluetooth adapter ID")
 		return nil, ErrAdapterInvalidID
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/teslamotors/vehicle-command/pkg/protocol"
@@ -22,21 +23,47 @@ func NewAdapter(id string) (ble.Adapter, error) {
 
 	return &adapter{
 		device: device,
+		id:     id,
 	}, nil
 }
 
 type adapter struct {
 	device goble.Device
+	id     string
+}
+
+// Reset reopens the HCI device. A USB reset renumbers the adapter and leaves
+// the old socket answering every scan with "broken pipe"; only a new device,
+// resolved again when id is "auto", recovers it.
+func (s *adapter) Reset() error {
+	if s.device != nil {
+		_ = s.device.Stop()
+		s.device = nil
+	}
+	device, err := newAdapter(s.id)
+	if err != nil {
+		return fmt.Errorf("ble: failed to reopen adapter: %w", err)
+	}
+	s.device = device
+	return nil
 }
 
 func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, error) {
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// go-ble calls the handler from a goroutine per advertising report.
+	var mu sync.Mutex
 	var result *ble.Beacon
 	adCount := 0
+	done := false
 
 	fn := func(a goble.Advertisement) {
+		mu.Lock()
+		defer mu.Unlock()
+		if done {
+			return
+		}
 		adCount++
 		if name != a.LocalName() {
 			return
@@ -47,6 +74,9 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 	}
 
 	err := s.device.Scan(scanCtx, false, fn)
+	mu.Lock()
+	defer mu.Unlock()
+	done = true
 	if result != nil {
 		return result, nil
 	}
@@ -63,22 +93,29 @@ func (s *adapter) ScanBeacon(ctx context.Context, name string) (*ble.Beacon, err
 }
 
 // ScanAll scans for all BLE advertisements until ctx expires and returns the
-// unique devices seen (by address, strongest RSSI kept). It reports
+// unique devices seen (by address, see mergeBeacon). It reports
 // ErrNoBleActivity when no advertisement was received at all — a sign the
 // adapter is powered off or broken rather than the environment being empty.
 func (s *adapter) ScanAll(ctx context.Context) ([]*ble.Beacon, error) {
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	var mu sync.Mutex
 	seen := make(map[string]*ble.Beacon)
+	done := false
 	fn := func(a goble.Advertisement) {
-		b := advertisementToBeacon(a)
-		if existing, ok := seen[b.Address]; !ok || b.RSSI > existing.RSSI {
-			seen[b.Address] = b
+		mu.Lock()
+		defer mu.Unlock()
+		if done {
+			return
 		}
+		mergeBeacon(seen, advertisementToBeacon(a))
 	}
 
 	err := s.device.Scan(scanCtx, true, fn)
+	mu.Lock()
+	defer mu.Unlock()
+	done = true
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil, ctx.Err()
 	}
@@ -153,6 +190,25 @@ func (s *adapter) Close() error {
 	device := s.device
 	s.device = nil
 	return device.Stop()
+}
+
+// mergeBeacon keeps the strongest RSSI per address, but not at the cost of the
+// name: a car sends its name only in the scan response to a connectable
+// advertisement, and also sends unnamed non-connectable ones that a close
+// node hears stronger, which hid the car from every lookup by name.
+func mergeBeacon(seen map[string]*ble.Beacon, b *ble.Beacon) {
+	existing, ok := seen[b.Address]
+	if !ok {
+		seen[b.Address] = b
+		return
+	}
+	if b.RSSI > existing.RSSI {
+		existing.RSSI = b.RSSI
+	}
+	if b.LocalName != "" {
+		existing.LocalName = b.LocalName
+	}
+	existing.Connectable = existing.Connectable || b.Connectable
 }
 
 func advertisementToBeacon(a goble.Advertisement) *ble.Beacon {

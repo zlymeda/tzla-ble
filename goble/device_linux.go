@@ -2,6 +2,7 @@ package goble
 
 import (
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -35,7 +36,29 @@ var scanParams = cmd.LESetScanParameters{
 	ScanningFilterPolicy: 2,    // Basic filtered
 }
 
+// resolveID turns "auto" into the host's first HCI device, so a host whose only
+// adapter is not hci0, or one renumbered by a USB reset, is still found. An
+// empty result leaves the choice to the library.
+func resolveID(id, sysDir string) string {
+	if id != "auto" {
+		return id
+	}
+	entries, err := os.ReadDir(sysDir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if hciName.MatchString(e.Name()) {
+			return e.Name()
+		}
+	}
+	return ""
+}
+
+var hciName = regexp.MustCompile(`^hci\d+$`)
+
 func newAdapter(id string) (ble.Device, error) {
+	id = resolveID(id, "/sys/class/bluetooth")
 	opts := []ble.Option{
 		ble.OptDialerTimeout(bleTimeout),
 		ble.OptListenerTimeout(bleTimeout),
